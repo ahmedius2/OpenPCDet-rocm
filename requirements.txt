@@ -13,5 +13,5 @@ opencv-python
 pyquaternion
 
 # NOTE: `spconv` is intentionally NOT listed. It only ships CUDA wheels and the
-# remaining models in this fork (PointPillar, CenterPoint-pillar, MPPNet) use a
-# pure NumPy voxelizer instead.
+# remaining models in this fork (PointPillar, CenterPoint-pillar) use a pure
+# NumPy voxelizer instead.

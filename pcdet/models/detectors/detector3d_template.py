@@ -5,7 +5,7 @@ import torch.nn as nn
 import numpy as np
 from pcdet.utils import common_utils
 from ...ops.iou3d_nms import iou3d_nms_utils
-from .. import backbones_2d, backbones_3d, dense_heads, roi_heads
+from .. import backbones_2d, backbones_3d, dense_heads
 from ..backbones_2d import map_to_bev
 from ..backbones_3d import vfe
 from ..model_utils import model_nms_utils
@@ -22,7 +22,7 @@ class Detector3DTemplate(nn.Module):
 
         self.module_topology = [
             'vfe', 'backbone_3d', 'map_to_bev_module',
-            'backbone_2d', 'dense_head', 'roi_head'
+            'backbone_2d', 'dense_head'
         ]
 
     @property
@@ -135,19 +135,10 @@ class Detector3DTemplate(nn.Module):
         )
 
     def build_roi_head(self, model_info_dict):
-        if self.model_cfg.get('ROI_HEAD', None) is None:
-            return None, model_info_dict
-        point_head_module = roi_heads.__all__[self.model_cfg.ROI_HEAD.NAME](
-            model_cfg=self.model_cfg.ROI_HEAD,
-            input_channels=model_info_dict['num_point_features'],
-            backbone_channels= model_info_dict.get('backbone_channels', None),
-            point_cloud_range=model_info_dict['point_cloud_range'],
-            voxel_size=model_info_dict['voxel_size'],
-            num_class=self.num_class if not self.model_cfg.ROI_HEAD.CLASS_AGNOSTIC else 1,
+        raise NotImplementedError(
+            'ROI heads were removed in the ROCm fork; they require pointnet2 and '
+            'are only used by two-stage models (MPPNet, PV-RCNN, PointRCNN).'
         )
-
-        model_info_dict['module_list'].append(point_head_module)
-        return point_head_module, model_info_dict
 
     def forward(self, **kwargs):
         raise NotImplementedError

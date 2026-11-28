@@ -210,19 +210,20 @@ The models that remain run on plain dense convolutions and need no spconv:
 |-------|---------|
 | PointPillar | `kitti_models/pointpillar*.yaml`, `nuscenes_models/cbgs_pp_multihead.yaml`, `once_models/pointpillar.yaml`, `waymo_models/pointpillar_1x.yaml` |
 | CenterPoint (pillar VFE) | `nuscenes_models/cbgs_dyn_pp_centerpoint.yaml`, `waymo_models/centerpoint_pillar_1x.yaml`, `waymo_models/centerpoint_dyn_pillar_1x.yaml` |
-| MPPNet (stage 2 RoI head) | `waymo_models/mppnet_4frames.yaml`, `waymo_models/mppnet_16frames.yaml` |
 
 All other models were **removed**, because they depend on spconv
-(SECOND, PV-RCNN, PV-RCNN++, Voxel R-CNN, CenterPoint-voxel, PartA2, PillarNet,
-VoxelNeXt, DSVT, Focals Conv) or on point clouds encoded by pointnet2
-(PointRCNN, CaDDN, and the multimodal TransFusion/BEVFusion detectors).
+(SECOND, PV-RCNN, PV-RCNN++, Voxel R-CNN, CenterPoint-voxel, PartA2, VoxelNeXt,
+DSVT, Focals Conv) or on point clouds encoded by pointnet2 (PointRCNN, CaDDN,
+MPPNet, and the multimodal TransFusion/BEVFusion detectors). PillarNet is also
+gone, although its remaining dependency (`PillarBackBone8x`) would only need
+spconv's dense pillar path — see "Re-adding PillarNet" below.
 
 ## What was changed
 
 | Area | Change |
 |------|--------|
 | `setup.py` | Detects ROCm via `torch.utils.cpp_extension.IS_HIP_EXTENSION`; hipifies + compiles the ops for the local GPU arch; `bev_pool_cuda.cu` renamed to `bev_pool_kernel.cu` so PyTorch's hipify does not emit two objects with the same name. |
-| `pcdet/ops` | `iou3d_nms`, `roiaware_pool3d`, `pointnet2_stack` remain and are hipified. Ops only used by removed models (`bev_pool`, `ingroup_inds`, `roipoint_pool3d`, `pointnet2_batch`) were removed. |
+| `pcdet/ops` | `iou3d_nms` and `roiaware_pool3d` remain and are hipified. Ops only used by removed models (`bev_pool`, `ingroup_inds`, `roipoint_pool3d`, `pointnet2_batch`, `pointnet2_stack`) were removed. |
 | Voxelization | `pcdet/datasets/processor/voxel_generator.py` replaces `spconv.utils.VoxelGenerator` with a pure NumPy implementation that emits the same `voxels` / `coordinates` / `num_points_per_voxel` layout. |
 | `torch_scatter` | `pcdet/utils/scatter_utils.py` provides `scatter_mean` / `scatter_max` with plain PyTorch ops (used by the dynamic VFE modules), and uses the real package when installed. |
 | `numba.cuda` | The KITTI/ONCE evaluators' rotated-IoU kernel crashes on ROCm. `pcdet/utils/rotate_iou_numpy.py` provides a NumPy implementation that is used automatically when `numba.cuda` is unavailable. |
@@ -231,6 +232,23 @@ VoxelNeXt, DSVT, Focals Conv) or on point clouds encoded by pointnet2
 | AMP | Uses the non-deprecated `torch.amp.*` API so it works on torch 2.14. |
 
 ## Notes and limitations
+
+### Re-adding PillarNet
+
+PillarNet was removed together with the spconv models, but only one of its three
+components is actually spconv-bound:
+
+| Config entry | Component | spconv on ROCm? |
+|---|---|---|
+| `VFE: DynamicPillarVFESimple2D` | `dynamic_pillar_vfe.py` | no — already present |
+| `BACKBONE_2D: BaseBEVBackboneV1` | `base_bev_backbone.py` | no — already present |
+| `BACKBONE_3D: PillarBackBone8x` | `spconv_backbone_2d.py` | yes — that is why PillarNet is gone |
+
+`PillarBackBone8x` is a `spconv.SparseModule` stack, and spconv has no ROCm
+support, so restoring PillarNet means reimplementing that backbone on dense
+tensors — not just copying the model and config back. The detector itself
+(`models/detectors/pillarnet.py`) is a trivial `Detector3DTemplate` subclass and
+the KITTI config (`cfgs/kitti_models/pillarnet.yaml`) is small.
 
 * Training with mixed precision (`--use_amp`) and distributed training (`nccl`)
   both work on ROCm. Single-GPU training is the tested path.

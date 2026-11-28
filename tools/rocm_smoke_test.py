@@ -140,7 +140,6 @@ def main():
 
     from pcdet.ops.iou3d_nms import iou3d_nms_utils
     from pcdet.ops.roiaware_pool3d import roiaware_pool3d_utils
-    from pcdet.ops.pointnet2.pointnet2_stack import pointnet2_utils as stack_utils
     from pcdet.utils import scatter_utils, rotate_iou_cpu
 
     failures = []
@@ -270,51 +269,8 @@ def main():
         ref_grad[p == 0] += w[b].reshape(-1) / counts[b]
     check('roiaware_pool3d backward', feats_g.grad, ref_grad, atol=1e-5)
 
-    # ------------------------------------------------------- pointnet2 (stack)
-    print('\n[3] pointnet2 stack (MPPNet RoI-grid pooling)')
-    C = 3
-    cnt = torch.tensor([300, 300], device=device).int()
-    s_xyz = torch.rand(600, 3, device=device).contiguous() * 10
-    s_feats = torch.rand(600, C, device=device).contiguous()
-    q_cnt = torch.tensor([64, 64], device=device).int()
-    q_xyz = torch.rand(128, 3, device=device).contiguous() * 10
-
-    sidx, empty_ball = stack_utils.ball_query(2.0, 16, s_xyz, cnt.int(), q_xyz, q_cnt.int())
-    assert sidx.shape == (128, 16)
-    for i in range(0, 128, 13):
-        b = i // 64
-        start = 0 if b == 0 else 300
-        d = ((s_xyz[start:start + 300] - q_xyz[i]) ** 2).sum(dim=1)
-        inside = (d < 4.0).nonzero(as_tuple=False).flatten()[:16]
-        assert torch.equal(sidx[i].unique().sort().values, inside.sort().values), 'stack ball_query mismatch'
-    print('  [ok ] stack ball_query')
-
-    g = stack_utils.grouping_operation(s_feats, cnt.int(), sidx, q_cnt.int())
-    assert g.shape == (128, C, 16)
-    # Stack indices are local to each batch element; add the batch offset.
-    global_idx = sidx.clone()
-    global_idx[64:] += int(cnt[0])
-    for i in (0, 37, 64, 100):
-        assert torch.equal(g[i], s_feats[global_idx[i]].t()), 'stack group_points mismatch'
-    print('  [ok ] stack group_points')
-
-    t_idx = torch.randint(0, 600, (128, 3), device=device).int().contiguous()
-    t_w = torch.rand(128, 3, device=device).contiguous()
-    t_w = t_w / t_w.sum(dim=1, keepdim=True)
-    t_out = stack_utils.three_interpolate(s_feats, t_idx, t_w)
-    check('stack three_interpolate', t_out, (s_feats[t_idx] * t_w[:, :, None]).sum(dim=1))
-
-    nn_dist, nn_idx = stack_utils.three_nn(q_xyz, q_cnt.int(), s_xyz, cnt.int())
-    # Each query only sees the support points of its own batch element.
-    ref_d = torch.zeros(128, 3, dtype=torch.float64)
-    for b in range(2):
-        qs = slice(b * 64, (b + 1) * 64)
-        ss = slice(b * 300, (b + 1) * 300)
-        ref_d[qs] = torch.cdist(q_xyz[qs].double(), s_xyz[ss].double()).sort(dim=1).values[:, :3]
-    check('stack three_nn dist', nn_dist, ref_d, atol=1e-4)
-
     # ------------------------------------------------- scatter_utils fallback
-    print('\n[4] scatter_utils (torch_scatter replacement)')
+    print('\n[3] scatter_utils (torch_scatter replacement)')
     n, ngroups = 1000, 64
     idx = torch.randint(0, ngroups, (n,), device=device)
     src = torch.randn(n, 16, device=device)
@@ -339,7 +295,7 @@ def main():
     print('  [ok ] scatter_max argmax valid')
 
     # ------------------------------- rotate_iou CPU kernel (KITTI / ONCE eval)
-    print('\n[5] rotate_iou CPU kernel (KITTI / ONCE evaluation)')
+    print('\n[4] rotate_iou CPU kernel (KITTI / ONCE evaluation)')
     # A box against itself must give exactly 1; that is the strongest cheap
     # invariant and it catches corner/rotation/area mistakes. The full accuracy
     # check against an independent reference lives in rocm_test_rotate_iou.py.

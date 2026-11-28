@@ -89,27 +89,5 @@ if __name__ == '__main__':
                     'src/roiaware_pool3d_kernel.cu',
                 ]
             ),
-            # Only the `pointnet2_stack` variant is kept: the MPPNet RoI head
-            # uses it, while PointRCNN / PV-RCNN (which needed the batch variant,
-            # RoI-point pooling and the LSS/BEVFusion pooling ops) were removed.
-            make_cuda_ext(
-                name='pointnet2_stack_cuda',
-                module='pcdet.ops.pointnet2.pointnet2_stack',
-                sources=[
-                    'src/pointnet2_api.cpp',
-                    'src/ball_query.cpp',
-                    'src/ball_query_gpu.cu',
-                    'src/group_points.cpp',
-                    'src/group_points_gpu.cu',
-                    'src/sampling.cpp',
-                    'src/sampling_gpu.cu',
-                    'src/interpolate.cpp',
-                    'src/interpolate_gpu.cu',
-                    'src/voxel_query.cpp',
-                    'src/voxel_query_gpu.cu',
-                    'src/vector_pool.cpp',
-                    'src/vector_pool_gpu.cu'
-                ],
-            ),
         ],
     )

@@ -1,18 +1,16 @@
 from .detector3d_template import Detector3DTemplate
 from .pointpillar import PointPillar
 from .centerpoint import CenterPoint
-from .mppnet import MPPNet
 
 # Models removed in the ROCm fork because they depend on spconv, pointnet2 or
 # image-specific extras: SECONDNet, SECONDNetIoU, PVRCNN, PVRCNNPlusPlus,
 # VoxelRCNN, PointRCNN, CaDDN, PartA2Net, PillarNet, VoxelNeXt, TransFusion,
-# BevFusion, MPPNetE2E.
+# BevFusion, MPPNet, MPPNetE2E.
 
 __all__ = {
     'Detector3DTemplate': Detector3DTemplate,
     'PointPillar': PointPillar,
     'CenterPoint': CenterPoint,
-    'MPPNet': MPPNet,
 }
 
 

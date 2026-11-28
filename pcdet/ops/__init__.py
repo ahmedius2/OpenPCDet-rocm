@@ -6,14 +6,13 @@ of them raises ``ImportError`` until you build. Rather than let that surface as 
 bare "No module named 'pcdet.ops.iou3d_nms_cuda'", the check below explains what
 to run.
 
-This is a cheap stat() on three files, done once at import.
+This is a cheap listdir on two directories, done once at import.
 """
 import os as _os
 
 _REQUIRED = (
     ('iou3d_nms', 'iou3d_nms_cuda'),
     ('roiaware_pool3d', 'roiaware_pool3d_cuda'),
-    ('pointnet2/pointnet2_stack', 'pointnet2_stack_cuda'),
 )
 
 _here = _os.path.dirname(_os.path.abspath(__file__))

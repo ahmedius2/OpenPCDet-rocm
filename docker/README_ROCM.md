@@ -171,10 +171,10 @@ directory, so after an interruption just re-run the same command.
 * **`road_plane`** (`USE_ROAD_PLANE: True`) needs the separate KITTI `planes/`
   archive extracted to `<root>/training/planes/`. Without it, set
   `USE_ROAD_PLANE: False` or you get `KeyError: 'road_plane'`.
-* **Model support.** Only models without spconv/pointnet2 remain: PointPillar,
-  CenterPoint (pillar VFE), and the MPPNet stage-2 head. Everything else
-  (SECOND, PV-RCNN, Voxel R-CNN, PartA2, VoxelNeXt, DSVT, BEVDet/BEVFusion,
-  TransFusion, PointRCNN, CaDDN) was removed — see `docs/INSTALL_ROCM.md`.
+* **Model support.** Only models without spconv/pointnet2 remain: PointPillar and
+  CenterPoint (pillar VFE). Everything else (SECOND, PV-RCNN, Voxel R-CNN,
+  PartA2, PillarNet, VoxelNeXt, DSVT, BEVDet/BEVFusion, TransFusion, PointRCNN,
+  CaDDN, MPPNet) was removed — see `docs/INSTALL_ROCM.md`.
 * **KITTI evaluator performance.** Evaluation spends its time in the rotated-IoU
   overlap matrix, run 3× (bbox/BEV/3D) over 3769 frames. The numba CPU kernel
   handles this in ~11 s; the previous pure-Python fallback took ~221 s.
