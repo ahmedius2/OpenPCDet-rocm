@@ -56,6 +56,10 @@ def parse_config():
     parser.add_argument('--ckpt_save_time_interval', type=int, default=300, help='in terms of seconds')
     parser.add_argument('--wo_gpu_stat', action='store_true', help='')
     parser.add_argument('--use_amp', action='store_true', help='use mix precision training')
+    parser.add_argument('--skip_nonfinite_grad', action='store_true',
+                        help='skip batches whose gradient contains NaN/Inf instead of '
+                             'applying them. Strongly recommended with --amp_dtype bf16, '
+                             'which has no GradScaler to catch overflow for you')
     parser.add_argument('--amp_dtype', type=str, default='fp16', choices=['fp16', 'bf16'],
                         help='dtype for --use_amp. bf16 keeps fp32 range (no gradient '
                              'scaling) and is required for PillarNet, whose sparse-conv '
@@ -267,6 +271,7 @@ def main():
         show_gpu_stat=not args.wo_gpu_stat,
         use_amp=args.use_amp,
         amp_dtype=amp_dtype,
+        skip_nonfinite_grad=args.skip_nonfinite_grad,
         cfg=cfg,
         eval_every=args.eval_every,
         eval_callback=eval_callback,

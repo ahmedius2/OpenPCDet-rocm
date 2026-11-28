@@ -9,16 +9,25 @@ from torch.nn.utils import clip_grad_norm_
 from pcdet.utils import common_utils, commu_utils
 
 
+def grad_has_nonfinite(model):
+    """True if any parameter gradient contains NaN/Inf."""
+    for p in model.parameters():
+        if p.grad is not None and not torch.isfinite(p.grad).all():
+            return True
+    return False
+
+
 def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, accumulated_iter, optim_cfg,
                     rank, tbar, total_it_each_epoch, dataloader_iter, tb_log=None, leave_pbar=False, 
                     use_logger_to_record=False, logger=None, logger_iter_interval=50, cur_epoch=None, 
                     total_epochs=None, ckpt_save_dir=None, ckpt_save_time_interval=300, show_gpu_stat=False, use_amp=False,
-                    amp_dtype=torch.float16):
+                    amp_dtype=torch.float16, skip_nonfinite_grad=False):
     if total_it_each_epoch == len(train_loader):
         dataloader_iter = iter(train_loader)
 
     ckpt_save_cnt = 1
     start_it = accumulated_iter % total_it_each_epoch
+    skipped_steps = 0
 
     scaler = torch.amp.GradScaler('cuda', enabled=(use_amp and amp_dtype == torch.float16),
                                   init_scale=optim_cfg.get('LOSS_SCALE_FP16', 2.0**16))
@@ -57,11 +66,37 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
         with torch.amp.autocast(device_type='cuda', dtype=amp_dtype, enabled=use_amp):
             loss, tb_dict, disp_dict = model_func(model, batch)
 
-        scaler.scale(loss).backward()
-        scaler.unscale_(optimizer)
-        clip_grad_norm_(model.parameters(), optim_cfg.GRAD_NORM_CLIP)
-        scaler.step(optimizer)
-        scaler.update()
+        # Skip a non-finite step instead of applying it. Without this, a single
+        # NaN/Inf batch poisons every parameter and the whole run trains on
+        # garbage while still logging progress (this happened to PillarNet at
+        # epoch 54 with bf16). With bf16 there is no GradScaler to catch it
+        # automatically, so the check is explicit.
+        #
+        # `step_applied` gates the optimiser AND the loss bookkeeping below, so
+        # a skipped batch does not pollute the running average. It must not
+        # `continue`, which would skip the checkpoint timer and progress bar.
+        step_applied = True
+        skip_reason = None
+
+        if not torch.isfinite(loss):
+            step_applied = False
+            skip_reason = 'non-finite loss (%.4g)' % loss.item()
+        else:
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
+            if skip_nonfinite_grad and grad_has_nonfinite(model):
+                step_applied = False
+                skip_reason = 'non-finite gradient'
+            else:
+                clip_grad_norm_(model.parameters(), optim_cfg.GRAD_NORM_CLIP)
+                scaler.step(optimizer)
+                scaler.update()
+
+        if not step_applied:
+            skipped_steps += 1
+            optimizer.zero_grad(set_to_none=True)
+            if rank == 0 and skipped_steps <= 20:
+                logger.warning('skipped step %d: %s' % (accumulated_iter, skip_reason))
 
         accumulated_iter += 1
  
@@ -81,7 +116,8 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
             data_time.update(avg_data_time)
             forward_time.update(avg_forward_time)
             batch_time.update(avg_batch_time)
-            losses_m.update(loss.item() , batch_size)
+            if step_applied:
+                losses_m.update(loss.item(), batch_size)
             
             disp_dict.update({
                 'loss': loss.item(), 'lr': cur_lr,
@@ -107,10 +143,11 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
                     logger.info(
                         'Train: epoch {:>3d}/{}  iter {:>4d}/{}  '
                         'loss {loss.val:#.4g} (avg {loss.avg:#.4g})  '
-                        'lr {lr:.3e}  step {acc_iter:,d}'.format(
+                        'lr {lr:.3e}  step {acc_iter:,d}{skipped}'.format(
                             cur_epoch + 1, total_epochs,
                             cur_it, total_it_each_epoch,
-                            loss=losses_m, lr=cur_lr, acc_iter=accumulated_iter
+                            loss=losses_m, lr=cur_lr, acc_iter=accumulated_iter,
+                            skipped='  (skipped so far: %d)' % skipped_steps if skipped_steps else ''
                         )
                     )
                     logger.info(
@@ -163,6 +200,7 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
                 start_epoch, total_epochs, start_iter, rank, tb_log, ckpt_save_dir, train_sampler=None,
                 lr_warmup_scheduler=None, ckpt_save_interval=1, max_ckpt_save_num=50,
                 merge_all_iters_to_one_epoch=False, use_amp=False, amp_dtype=torch.float16,
+                skip_nonfinite_grad=False,
                 use_logger_to_record=False, logger=None, logger_iter_interval=None, ckpt_save_time_interval=None, show_gpu_stat=False, cfg=None,
                 eval_every=0, eval_callback=None):
     accumulated_iter = start_iter
@@ -204,7 +242,7 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
                 logger=logger, logger_iter_interval=logger_iter_interval,
                 ckpt_save_dir=ckpt_save_dir, ckpt_save_time_interval=ckpt_save_time_interval, 
                 show_gpu_stat=show_gpu_stat,
-                use_amp=use_amp, amp_dtype=amp_dtype
+                use_amp=use_amp, amp_dtype=amp_dtype, skip_nonfinite_grad=skip_nonfinite_grad
             )
 
             # save trained model
