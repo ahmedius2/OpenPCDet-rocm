@@ -40,7 +40,11 @@ def parse_config():
     parser.add_argument('--set', dest='set_cfgs', default=None, nargs=argparse.REMAINDER,
                         help='set extra config keys if needed')
 
-    parser.add_argument('--max_waiting_mins', type=int, default=0, help='max waiting minutes')
+    parser.add_argument('--max_waiting_mins', type=int, default=0,
+                        help='how long the trailing evaluation waits for new checkpoints '
+                             'before exiting. Training is over by the time this runs, so 0 '
+                             '(exit as soon as every checkpoint is evaluated) is correct; '
+                             'tools/test.py keeps its own 30-minute default for watch mode')
     parser.add_argument('--start_epoch', type=int, default=0, help='')
     parser.add_argument('--num_epochs_to_eval', type=int, default=0, help='number of checkpoints to be evaluated')
     parser.add_argument('--eval_every', type=int, default=0,

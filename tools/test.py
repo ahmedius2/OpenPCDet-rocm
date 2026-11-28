@@ -106,9 +106,15 @@ def repeat_eval_ckpt(model, test_loader, args, eval_output_dir, logger, ckpt_dir
             if cfg.LOCAL_RANK == 0:
                 print('Wait %s seconds for next check (progress: %.1f / %d minutes): %s \r'
                       % (wait_second, total_time * 1.0 / 60, args.max_waiting_mins, ckpt_dir), end='', flush=True)
+            # `first_eval` starts True, so the original `first_eval is False`
+            # guard meant that a run whose last checkpoint had already been
+            # evaluated (the normal end of training) never satisfied the break
+            # and spun here forever. Bound the wait unconditionally instead.
+            if args.max_waiting_mins <= 0:
+                break
             time.sleep(wait_second)
-            total_time += 30
-            if total_time > args.max_waiting_mins * 60 and (first_eval is False):
+            total_time += wait_second
+            if total_time > args.max_waiting_mins * 60:
                 break
             continue
 
