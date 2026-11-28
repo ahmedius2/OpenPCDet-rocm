@@ -60,6 +60,24 @@ The build runs `setup.py build_ext --inplace`, which hipifies each
 `CUDAExtension` source (`x.cu` → `x.hip`, `x.cpp` → `x_hip.cpp`) and compiles it
 with `hipcc`, then runs `tools/rocm_smoke_test.py` as a self-check.
 
+### If you build inside an already-running container
+
+A fresh clone contains only CUDA sources — `pcdet.ops.*` cannot import until the
+`.so` files exist, so build them **before** importing anything:
+
+```shell
+cd /workspace/OpenPCDet
+PYTORCH_ROCM_ARCH=gfx1201 python setup.py build_ext --inplace
+pip install -e . --no-build-isolation --no-deps
+```
+
+`--no-build-isolation` is required. Without it pip builds in an isolated
+environment that has no `torch`, and setuptools fails with
+`ModuleNotFoundError: No module named 'torch'`.
+
+Re-run `build_ext` after changing anything under `pcdet/ops/`. The artefacts
+(`build/`, `*.so`, generated `*.hip`) are gitignored.
+
 ## What the image contains
 
 Base image:

@@ -48,10 +48,30 @@ apt-get update && apt-get install -y build-essential git
 # Python dependencies. spconv / torch_scatter are NOT required.
 pip install -r requirements.txt
 
-# Compile the hipified ops and install pcdet in editable mode.
-# PYTORCH_ROCM_ARCH speeds the build up by targeting a single GPU.
+# 1. Compile the hipified ops FIRST (this is required — the repo ships only
+#    CUDA sources, so pcdet.ops.* will not import until these .so files exist).
+#    PYTORCH_ROCM_ARCH speeds the build up by targeting a single GPU.
 PYTORCH_ROCM_ARCH=gfx1201 python setup.py build_ext --inplace
-pip install -e .
+
+# 2. Then install pcdet in editable mode.
+#    --no-build-isolation is REQUIRED: with it, pip builds in an isolated env
+#    that does not contain torch, and setuptools fails with
+#    "ModuleNotFoundError: No module named 'torch'".
+pip install -e . --no-build-isolation --no-deps
+```
+
+> **The ops must be built before anything else works.** A fresh clone only
+> contains `*.cu` / `*.cpp` sources; `pcdet/ops/iou3d_nms` etc. import the
+> compiled `.so` files, so `import pcdet.models` fails until step 1 has run.
+> Re-run it whenever you change anything under `pcdet/ops/`.
+>
+> The build artefacts (`build/`, `*.so`, the hipified `*.hip` files) are
+> gitignored, so they never show up as repo changes.
+
+Verify the build worked:
+
+```shell
+python tools/rocm_smoke_test.py
 ```
 
 ## Voxelization: NumPy or GPU
