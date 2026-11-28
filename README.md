@@ -25,9 +25,12 @@ that depend on them were removed. Only these remain and are supported here:
 |-------|---------|
 | PointPillar | `kitti_models/pointpillar*.yaml`, `nuscenes_models/cbgs_pp_multihead.yaml`, `once_models/pointpillar.yaml`, `waymo_models/pointpillar_1x.yaml` |
 | CenterPoint (pillar VFE) | `nuscenes_models/cbgs_dyn_pp_centerpoint.yaml`, `waymo_models/centerpoint_pillar_1x.yaml`, `waymo_models/centerpoint_dyn_pillar_1x.yaml` |
+| PillarNet | `kitti_models/pillarnet.yaml` — needs `pip install --no-deps spconv-triton` |
 
-MPPNet, PillarNet and every other spconv/pointnet2 model were removed; see
-`docs/INSTALL_ROCM.md` for why, and what re-adding PillarNet would take.
+MPPNet and the other spconv/pointnet2 models were removed; see
+`docs/INSTALL_ROCM.md`. PillarNet was restored on top of
+[spconv-triton](https://github.com/L-Reichardt/spconv-triton), which implements
+the spconv API in Triton and runs on AMD GPUs.
 
 Everything below this section describes the original upstream project and is kept
 for reference.

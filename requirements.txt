@@ -13,5 +13,15 @@ opencv-python
 pyquaternion
 
 # NOTE: `spconv` is intentionally NOT listed. It only ships CUDA wheels and the
-# remaining models in this fork (PointPillar, CenterPoint-pillar) use a pure
+# pillar/voxel models in this fork (PointPillar, CenterPoint-pillar) use a pure
 # NumPy voxelizer instead.
+#
+# PillarNet additionally needs sparse convolution. On ROCm that is provided by
+# `spconv-triton` (a Triton implementation of the same API), so install it
+# separately - it must not be resolved together with `spconv`:
+#
+#     pip install --no-deps spconv-triton
+#
+# `--no-deps` matters: pip would otherwise pull the CUDA `triton` wheel onto a
+# ROCm install and break it. torch already ships pytorch-triton-rocm.
+# See docs/INSTALL_ROCM.md.

@@ -210,13 +210,13 @@ The models that remain run on plain dense convolutions and need no spconv:
 |-------|---------|
 | PointPillar | `kitti_models/pointpillar*.yaml`, `nuscenes_models/cbgs_pp_multihead.yaml`, `once_models/pointpillar.yaml`, `waymo_models/pointpillar_1x.yaml` |
 | CenterPoint (pillar VFE) | `nuscenes_models/cbgs_dyn_pp_centerpoint.yaml`, `waymo_models/centerpoint_pillar_1x.yaml`, `waymo_models/centerpoint_dyn_pillar_1x.yaml` |
+| PillarNet | `kitti_models/pillarnet.yaml` (needs `spconv-triton`, see below) |
 
 All other models were **removed**, because they depend on spconv
 (SECOND, PV-RCNN, PV-RCNN++, Voxel R-CNN, CenterPoint-voxel, PartA2, VoxelNeXt,
 DSVT, Focals Conv) or on point clouds encoded by pointnet2 (PointRCNN, CaDDN,
-MPPNet, and the multimodal TransFusion/BEVFusion detectors). PillarNet is also
-gone, although its remaining dependency (`PillarBackBone8x`) would only need
-spconv's dense pillar path — see "Re-adding PillarNet" below.
+MPPNet, and the multimodal TransFusion/BEVFusion detectors). PillarNet is kept
+because its backbone is 2D sparse, which spconv-triton handles on ROCm.
 
 ## What was changed
 
@@ -233,22 +233,39 @@ spconv's dense pillar path — see "Re-adding PillarNet" below.
 
 ## Notes and limitations
 
-### Re-adding PillarNet
+### PillarNet and sparse convolution on ROCm
 
-PillarNet was removed together with the spconv models, but only one of its three
-components is actually spconv-bound:
+PillarNet is the one model here that needs sparse convolution. `spconv` has no
+ROCm support, but [spconv-triton](https://github.com/L-Reichardt/spconv-triton)
+reimplements the same API in Triton and runs on AMD GPUs:
 
-| Config entry | Component | spconv on ROCm? |
+```shell
+pip install --no-deps spconv-triton
+```
+
+Do not drop `--no-deps`: it would pull the CUDA `triton` wheel and break the
+ROCm install. torch already ships the matching `pytorch-triton-rocm`.
+
+PillarNet's 3D backbone is a *2D* sparse stack — pillars are one cell tall — so
+the cost is nothing like the 3D CONV path used by SECOND-style models. Measured
+on an RX 9070 XT (gfx1201), 30k pillars on a 496x432 grid, per forward+backward:
+
+| op | steady state | first use (autotune) |
 |---|---|---|
-| `VFE: DynamicPillarVFESimple2D` | `dynamic_pillar_vfe.py` | no — already present |
-| `BACKBONE_2D: BaseBEVBackboneV1` | `base_bev_backbone.py` | no — already present |
-| `BACKBONE_3D: PillarBackBone8x` | `spconv_backbone_2d.py` | yes — that is why PillarNet is gone |
+| `SubMConv2d 32->32 k3` | 1 ms | ~505 s |
+| `SparseConv2d 32->64 k3s2` | 2 ms | ~462 s |
 
-`PillarBackBone8x` is a `spconv.SparseModule` stack, and spconv has no ROCm
-support, so restoring PillarNet means reimplementing that backbone on dense
-tensors — not just copying the model and config back. The detector itself
-(`models/detectors/pillarnet.py`) is a trivial `Detector3DTemplate` subclass and
-the KITTI config (`cfgs/kitti_models/pillarnet.yaml`) is small.
+**The first use of each config is the expensive part.** Triton autotunes the
+kernels once and stores the winning config on disk; every later process reuses
+it (a warm rerun of the same config took 0.77 s instead of 54 s). So:
+
+> Keep `TRITON_CACHE_DIR` at a stable path (default `~/.triton/cache`) and do
+> not wipe it between runs. A cold cache costs several minutes of one-time
+> autotuning per distinct op shape before epoch 1 starts.
+
+The autotune cache key is the op *configuration* (channels, kernel, dtype, 2D vs
+3D), not the point count, so warming it with a small batch covers training at
+any batch size.
 
 * Training with mixed precision (`--use_amp`) and distributed training (`nccl`)
   both work on ROCm. Single-GPU training is the tested path.
