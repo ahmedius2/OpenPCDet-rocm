@@ -103,6 +103,13 @@ OPTIMIZATION:
     BATCH_SIZE_PER_GPU: 4
     NUM_EPOCHS: 80
 
+    # PillarNet's sparse-conv weight gradients overflow fp16 (GradScaler kept
+    # halving while infs persisted), and its fp32 path trips an LLVM assertion in
+    # Triton's AMD backend at C >= 64. bf16 has fp32's exponent range, so it
+    # trains stably with no gradient scaling:
+    #     --use_amp --amp_dtype bf16
+    USE_AMP: False
+
     OPTIMIZER: adam_onecycle
     LR: 0.003
     WEIGHT_DECAY: 0.01

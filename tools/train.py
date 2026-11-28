@@ -56,6 +56,10 @@ def parse_config():
     parser.add_argument('--ckpt_save_time_interval', type=int, default=300, help='in terms of seconds')
     parser.add_argument('--wo_gpu_stat', action='store_true', help='')
     parser.add_argument('--use_amp', action='store_true', help='use mix precision training')
+    parser.add_argument('--amp_dtype', type=str, default='fp16', choices=['fp16', 'bf16'],
+                        help='dtype for --use_amp. bf16 keeps fp32 range (no gradient '
+                             'scaling) and is required for PillarNet, whose sparse-conv '
+                             'weight gradients overflow fp16')
     
 
     args = parser.parse_args()
@@ -66,6 +70,7 @@ def parse_config():
     
     args.use_amp = args.use_amp or cfg.OPTIMIZATION.get('USE_AMP', False)
 
+
     if args.set_cfgs is not None:
         cfg_from_list(args.set_cfgs, cfg)
 
@@ -74,6 +79,7 @@ def parse_config():
 
 def main():
     args, cfg = parse_config()
+    amp_dtype = torch.bfloat16 if args.amp_dtype == 'bf16' else torch.float16
     if args.launcher == 'none':
         dist_train = False
         total_gpus = 1
@@ -260,6 +266,7 @@ def main():
         use_logger_to_record=not args.use_tqdm_to_record, 
         show_gpu_stat=not args.wo_gpu_stat,
         use_amp=args.use_amp,
+        amp_dtype=amp_dtype,
         cfg=cfg,
         eval_every=args.eval_every,
         eval_callback=eval_callback,
