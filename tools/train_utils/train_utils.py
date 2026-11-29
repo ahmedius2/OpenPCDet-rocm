@@ -9,6 +9,16 @@ from torch.nn.utils import clip_grad_norm_
 from pcdet.utils import common_utils, commu_utils
 
 
+def _shutdown_iter_workers(dl_iter):
+    """Terminate a DataLoader iterator's worker processes now (not on GC)."""
+    if dl_iter is None:
+        return
+    try:
+        dl_iter._shutdown_workers()
+    except Exception:
+        pass
+
+
 def grad_has_nonfinite(model):
     """True if any parameter gradient contains NaN/Inf."""
     for p in model.parameters():
@@ -43,9 +53,12 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
         try:
             batch = next(dataloader_iter)
         except StopIteration:
+            # The old iterator is exhausted: shut its workers down explicitly
+            # before replacing it, otherwise they linger until GC (or forever if
+            # something still references the old iterator).
+            _shutdown_iter_workers(dataloader_iter)
             dataloader_iter = iter(train_loader)
             batch = next(dataloader_iter)
-            print('new iters')
         
         data_timer = time.time()
         cur_data_time = data_timer - end
@@ -216,6 +229,12 @@ def train_model(model, optimizer, train_loader, model_func, lr_scheduler, optim_
             train_loader.dataset.merge_all_iters_to_one_epoch(merge=True, epochs=total_epochs)
             total_it_each_epoch = len(train_loader) // max(total_epochs, 1)
 
+        # Build the train iterator ONCE. Calling iter(train_loader) per epoch
+        # created a new _MultiProcessingDataLoaderIter while the previous epoch's
+        # iterator was still referenced, so its num_workers processes were never
+        # shut down - a fresh set leaked every epoch (~2 GB each), eventually
+        # pushing the host into swap. The inner loop already restarts the loader
+        # on StopIteration, so one iterator is enough for the whole run.
         dataloader_iter = iter(train_loader)
         for cur_epoch in tbar:
             if train_sampler is not None:

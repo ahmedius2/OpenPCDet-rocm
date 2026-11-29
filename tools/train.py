@@ -221,6 +221,31 @@ def main():
         # (~2 GB each), pushing the host into swap and roughly halving throughput.
         eval_iter_state = {'it': None}
 
+        def _live_worker_pids():
+            """PIDs of DataLoader worker processes parented to this process."""
+            out = set()
+            me = os.getpid()
+            try:
+                for pid in os.listdir('/proc'):
+                    if not pid.isdigit():
+                        continue
+                    try:
+                        with open('/proc/%s/stat' % pid) as f:
+                            stat = f.read()
+                        rparen = stat.rindex(')')
+                        comm = stat[stat.index('(') + 1:rparen]
+                        if int(stat[rparen + 2:].split()[1]) != me:
+                            continue
+                    except (OSError, ValueError):
+                        continue
+                    if comm.lstrip('[') == 'pt_data_worker':
+                        out.add(int(pid))
+            except OSError:
+                pass
+            return out
+
+        _worker_pids_before = set()
+
         def _shutdown_loader_workers():
             """Terminate the current eval iterator's workers now (not on GC)."""
             it, eval_iter_state['it'] = eval_iter_state['it'], None
@@ -230,11 +255,16 @@ def main():
                     return
                 except Exception:
                     pass
-            # Fallback: kill any DataLoader worker still parented to us.
+            # No iterator handle (it stays None on this PyTorch build), so reap
+            # the eval loader's workers by PID. We must NOT kill every
+            # pt_data_worker child: the *train* loader's workers look identical
+            # and killing them corrupts the training loop. Only the workers
+            # created after this evaluation began can belong to the eval loader,
+            # which `_worker_pids_before` records.
             try:
                 parent = os.getpid()
                 for pid in os.listdir('/proc'):
-                    if not pid.isdigit():
+                    if not pid.isdigit() or int(pid) in _worker_pids_before:
                         continue
                     try:
                         with open('/proc/%s/stat' % pid) as f:
@@ -250,6 +280,7 @@ def main():
                     # matching on cmdline silently matches nothing.
                     if comm.lstrip('[') == 'pt_data_worker':
                         os.kill(int(pid), 9)
+                        os.waitpid(int(pid), os.WNOHANG)
             except OSError:
                 pass
 
@@ -258,15 +289,21 @@ def main():
             unwrapped = model.module if hasattr(model, 'module') else model
             was_training = unwrapped.training
             unwrapped.eval()
+            # Snapshot the train loader's worker PIDs so the reaper below cannot
+            # mistake them for the eval loader's.
+            nonlocal _worker_pids_before
+            _worker_pids_before = _live_worker_pids()
             try:
-                # Build the iterator here so we hold the only reference and can
-                # shut its workers down deterministically in `finally`.
-                it = iter(eval_loader)
-                eval_iter_state['it'] = it
+                # eval_one_epoch() needs the DataLoader (it reads
+                # `dataloader.dataset`), so pass the loader, not an iterator.
+                # We still record the iterator it creates so its workers can be
+                # shut down deterministically in `finally` - `loader._iterator`
+                # is not usable for that (it stays None on this PyTorch build).
                 eval_utils.eval_one_epoch(
-                    cfg, args, unwrapped, it, trained_epoch, logger,
+                    cfg, args, unwrapped, eval_loader, trained_epoch, logger,
                     dist_test=False, result_dir=eval_output_dir
                 )
+                eval_iter_state['it'] = getattr(eval_loader, '_iterator', None)
             finally:
                 _shutdown_loader_workers()
                 import gc
