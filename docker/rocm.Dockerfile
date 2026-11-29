@@ -92,6 +92,12 @@ RUN if [ -n "$PYTORCH_ROCM_ARCH" ]; then \
 ENV TRITON_CACHE_DIR=/workspace/.triton-cache
 RUN mkdir -p "$TRITON_CACHE_DIR"
 
+# Select the spconv-triton weight-gradient autotune list that compiles on AMD.
+# Without it, fp32 sparse convolution aborts in LLVM codegen at C >= 64, which is
+# every PillarNet layer. Set here so every container inherits it; see
+# docs/SPCONV_TRITON_AMD_PATCH.md.
+ENV SPCONV_DW_SAFE=1
+
 COPY --chown=${USER_NAME} . /workspace/OpenPCDet
 
 # Compile the hipified extensions (this also writes pcdet/version.py), then
