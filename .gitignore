@@ -26,3 +26,4 @@ version.py
 *_hip.cpp
 *_hip.h
 *_hip.cuh
+.triton-cache/
