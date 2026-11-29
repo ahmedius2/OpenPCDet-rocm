@@ -51,13 +51,22 @@ pip install -r requirements.txt
 # 1. Compile the hipified ops FIRST (this is required — the repo ships only
 #    CUDA sources, so pcdet.ops.* will not import until these .so files exist).
 #    PYTORCH_ROCM_ARCH speeds the build up by targeting a single GPU.
-PYTORCH_ROCM_ARCH=gfx1201 python setup.py build_ext --inplace
+PYTORCH_ROCM_ARCH=gfx1201 python3 setup.py build_ext --inplace
 
-# 2. Then install pcdet in editable mode.
-#    --no-build-isolation is REQUIRED: with it, pip builds in an isolated env
-#    that does not contain torch, and setuptools fails with
-#    "ModuleNotFoundError: No module named 'torch'".
-pip install -e . --no-build-isolation --no-deps
+# 2. Then install pcdet in editable mode. TWO flags are required:
+#      --no-build-isolation          pip's isolated env has no torch
+#      --config-settings editable_mode=compat
+#    The second one is easy to miss. With setuptools >= 64, pip builds editable
+#    installs through an overlay build environment that shadows
+#    /usr/local/lib/python3.12/dist-packages. torch then becomes invisible and
+#    the build fails with "ModuleNotFoundError: No module named 'torch'" even
+#    with --no-build-isolation. compat mode uses the legacy develop path.
+pip install -e . --no-build-isolation --no-deps \
+    --config-settings editable_mode=compat
+
+# 3. PillarNet only: sparse convolution. Installs a patched spconv-triton.
+docker/spconv_triton_install_rocm.sh
+export SPCONV_DW_SAFE=1
 ```
 
 > **The ops must be built before anything else works.** A fresh clone only
@@ -237,14 +246,28 @@ because its backbone is 2D sparse, which spconv-triton handles on ROCm.
 
 PillarNet is the one model here that needs sparse convolution. `spconv` has no
 ROCm support, but [spconv-triton](https://github.com/L-Reichardt/spconv-triton)
-reimplements the same API in Triton and runs on AMD GPUs:
+reimplements the same API in Triton and runs on AMD GPUs.
+
+**Install it from patched source, not from PyPI.** The wheel works for inference
+and bf16 training, but it cannot run fp32 sparse convolution — three of its
+weight-gradient autotune candidates abort the process in LLVM codegen (see
+below). The repo ships a script that applies the fix:
 
 ```shell
-pip install --no-deps spconv-triton
+# From the repository root. Needs network access; installs git if missing.
+docker/spconv_triton_install_rocm.sh
+
+# Required for fp32 sparse conv (and harmless otherwise):
+export SPCONV_DW_SAFE=1
 ```
 
-Do not drop `--no-deps`: it would pull the CUDA `triton` wheel and break the
-ROCm install. torch already ships the matching `pytorch-triton-rocm`.
+The `rocm.Dockerfile` runs the same script and exports `SPCONV_DW_SAFE=1`, so an
+image built from it needs no extra steps. If you are not using the Dockerfile,
+you must run both commands above yourself — `pip install spconv-triton` alone is
+not enough for PillarNet.
+
+`pip install --no-deps spconv-triton` (the wheel) remains fine if you only want
+PillarNet **inference**, or training with `--amp_dtype bf16`.
 
 PillarNet's 3D backbone is a *2D* sparse stack — pillars are one cell tall — so
 the cost is nothing like the 3D CONV path used by SECOND-style models. Measured

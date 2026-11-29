@@ -32,12 +32,18 @@ To use your live working tree and dataset instead (recommended for training):
 ```shell
 docker run --rm -it \
     --device=/dev/kfd --device=/dev/dri \
-    --group-add video --ipc=host --shm-size=16g \
+    --group-add video --group-add $(getent group render | cut -d: -f3) \
+    --ipc=host --shm-size=16g --user $(id -u):$(id -g) \
     -v /path/to/OpenPCDet:/workspace/OpenPCDet \
     -v /path/to/kitti:/mnt/data \
     -w /workspace/OpenPCDet \
     openpcdet-rocm:snapshot
 ```
+
+> **The image runs as an unprivileged user, not root.** Pass
+> `--user $(id -u):$(id -g)` when bind-mounting so files written in the container
+> are owned by you. Without it, outputs created as root become unwritable from
+> the host and `rm -rf` on them needs sudo.
 
 > **Note on bind mounts:** the committed image was built from a container that
 > bind-mounted the repo at `/workspace/OpenPCDet`. Files under a bind mount are
@@ -47,10 +53,50 @@ docker run --rm -it \
 
 ## Build from scratch
 
+The build is split in two: `docker build` installs everything that needs no GPU,
+and a one-shot script does the GPU-dependent setup.
+
 ```shell
+# 1. image: toolchain, Python deps, compiled ops, `pip install -e .`
 docker build -f docker/rocm.Dockerfile -t openpcdet-rocm \
     --build-arg PYTORCH_ROCM_ARCH=gfx1201 .
+
+# 2. GPU setup, once, in a container that can see the card
+docker run --rm -it \
+    --device=/dev/kfd --device=/dev/dri \
+    --group-add video --group-add $(getent group render | cut -d: -f3) \
+    --user $(id -u):$(id -g) \
+    -v $PWD:/workspace/OpenPCDet -w /workspace/OpenPCDet \
+    openpcdet-rocm bash docker/setup_gpu.sh
 ```
+
+> **Both group-adds are needed when running as `--user`.** On the host
+> `/dev/kfd` is owned by `root:render` and `/dev/dri/card0` by `root:video`.
+> `--group-add video` alone gets you a device node you cannot open, and
+> `torch.cuda.is_available()` silently returns `False`. The image has no `render`
+> group, so its gid must be passed numerically as above.
+
+The split exists because `docker build` has no access to the GPU. Anything that
+must actually run on the card — the numeric kernel checks and the Triton autotune
+warm-up — is therefore in `docker/setup_gpu.sh`, not in the Dockerfile. That also
+means the image builds on a machine without an AMD GPU, and the slow checks run
+once rather than on every rebuild.
+
+`docker/setup_gpu.sh` is idempotent and does four things:
+
+1. checks `torch.cuda` sees the device (and tells you the right `docker run`
+   flags if not);
+2. runs `tools/rocm_smoke_test.py` against the compiled kernels;
+3. installs the patched spconv-triton that PillarNet needs (skipped if present);
+4. warms the Triton autotune cache, so the first training run starts immediately
+   instead of spending minutes per op shape.
+
+### The container runs as a non-root user
+
+The image reuses the base image's `ubuntu` account (uid/gid 1000) and gives it
+passwordless `sudo`. Always pass `--user $(id -u):$(id -g)` with a bind mount, or
+files created in the container will be owned by root and need `sudo` to delete
+from the host.
 
 `PYTORCH_ROCM_ARCH` pins the GPU target (find yours with `rocminfo` / `rocm-smi`;
 an RX 9070 XT is `gfx1201`). Leaving it unset builds for all visible cards —
@@ -67,13 +113,21 @@ A fresh clone contains only CUDA sources — `pcdet.ops.*` cannot import until t
 
 ```shell
 cd /workspace/OpenPCDet
-PYTORCH_ROCM_ARCH=gfx1201 python setup.py build_ext --inplace
-pip install -e . --no-build-isolation --no-deps
+PYTORCH_ROCM_ARCH=gfx1201 python3 setup.py build_ext --inplace
+pip install -e . --no-build-isolation --no-deps \
+    --config-settings editable_mode=compat
 ```
 
-`--no-build-isolation` is required. Without it pip builds in an isolated
-environment that has no `torch`, and setuptools fails with
-`ModuleNotFoundError: No module named 'torch'`.
+Note `python3`, not `python` — the base image has no `python` on `PATH`.
+
+**Both** pip flags are required:
+
+* `--no-build-isolation` — the isolated build env has no `torch`.
+* `--config-settings editable_mode=compat` — with setuptools >= 64, editable
+  installs go through an overlay build environment that shadows
+  `/usr/local/lib/python3.12/dist-packages`. `torch` then disappears and the
+  build fails with `ModuleNotFoundError: No module named 'torch'` *even with*
+  `--no-build-isolation`. The compat mode uses the legacy develop path.
 
 Re-run `build_ext` after changing anything under `pcdet/ops/`. The artefacts
 (`build/`, `*.so`, generated `*.hip`) are gitignored.
@@ -149,6 +203,36 @@ python test.py --cfg_file cfgs/kitti_models/pointpillar.yaml \
     --batch_size 4 --ckpt ../output/.../checkpoint_epoch_80.pth
 ```
 
+### PillarNet (sparse convolution)
+
+PillarNet needs spconv-triton. In an image built from `docker/rocm.Dockerfile` it
+is already installed and `SPCONV_DW_SAFE=1` is already exported, so this is all
+you need:
+
+```shell
+cd tools
+
+# fp32 is the recommended path for PillarNet here (see the note below)
+export SPCONV_DW_SAFE=1          # already set in the image; needed if you are not using it
+export TRITON_CACHE_DIR=~/.triton/cache   # keep stable: autotune results persist here
+
+python train.py --cfg_file cfgs/kitti_models/pillarnet.yaml \
+    --batch_size 8 --epochs 80 --workers 8 --eval_every 5 \
+    --skip_nonfinite_grad --extra_tag fp32_bs8
+```
+
+`--skip_nonfinite_grad` is a safety net: without it a single non-finite batch is
+applied to the weights and silently destroys the run (this happened during
+development — AP was 0.0 from epoch 54 onward while the log still looked fine).
+
+Measured on an RX 9070 XT: **7.9 GB peak VRAM** at batch 8 of 17.1 GB, ~0.62 s
+per step. The first run per op shape spends a few minutes autotuning Triton
+kernels; every later run reuses the cache.
+
+`bf16` also works if you cannot use the patched source
+(`--use_amp --amp_dtype bf16`), but fp32 avoids the numerical risk that caused
+the NaN described above.
+
 `--eval_every N` (added in this fork) runs the val evaluation during training
 instead of only at the end. The eval loader is built once and reused; building it
 per evaluation used to leak DataLoader worker processes (~2 GB each) and OOM the
@@ -174,10 +258,14 @@ directory, so after an interruption just re-run the same command.
 * **Model support.** PointPillar, CenterPoint (pillar VFE) and PillarNet. Everything
   else (SECOND, PV-RCNN, Voxel R-CNN, PartA2, VoxelNeXt, DSVT, BEVDet/BEVFusion,
   TransFusion, PointRCNN, CaDDN, MPPNet) was removed — see `docs/INSTALL_ROCM.md`.
-* **PillarNet** needs sparse convolution, which on ROCm comes from
-  `pip install --no-deps spconv-triton`. Its first run per op shape spends a few
-  minutes autotuning Triton kernels; keep `TRITON_CACHE_DIR` stable so later runs
-  reuse them.
+* **PillarNet** needs sparse convolution. The image already has
+  [spconv-triton](https://github.com/L-Reichardt/spconv-triton) built from patched
+  source with `SPCONV_DW_SAFE=1` exported, so both inference and fp32 training
+  work out of the box. Do **not** `pip install spconv-triton` over it — the PyPI
+  wheel lacks the AMD fix and fp32 sparse conv will abort in LLVM codegen. Its
+  first run per op shape spends a few minutes autotuning Triton kernels; keep
+  `TRITON_CACHE_DIR` stable so later runs reuse them. Details:
+  `docs/SPCONV_TRITON_AMD_PATCH.md`.
 * **KITTI evaluator performance.** Evaluation spends its time in the rotated-IoU
   overlap matrix, run 3× (bbox/BEV/3D) over 3769 frames. The numba CPU kernel
   handles this in ~11 s; the previous pure-Python fallback took ~221 s.

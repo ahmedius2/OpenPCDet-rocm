@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 
 from setuptools import find_packages, setup
@@ -9,17 +10,27 @@ def get_git_commit_number():
     if not os.path.exists('.git'):
         return '0000000'
 
+    # `git` may not be installed at all (e.g. the rocm/pytorch base image, or a
+    # slim build env). Presence of .git is not enough - without this the
+    # subprocess raises FileNotFoundError and `pip install -e .` fails with an
+    # opaque "metadata-generation-failed".
+    if shutil.which('git') is None:
+        return '0000000'
+
     # The repository may be mounted from the host (e.g. inside a container), in
     # which case git refuses to read it unless it is whitelisted.
-    subprocess.run(
-        ['git', 'config', '--global', '--add', 'safe.directory', os.path.abspath('.')],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-    )
-    cmd_out = subprocess.run(
-        ['git', 'rev-parse', 'HEAD'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
-    )
-    git_commit_number = cmd_out.stdout.decode('utf-8').strip()[:7] or '0000000'
-    return git_commit_number
+    try:
+        subprocess.run(
+            ['git', 'config', '--global', '--add', 'safe.directory', os.path.abspath('.')],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
+        )
+        cmd_out = subprocess.run(
+            ['git', 'rev-parse', 'HEAD'], stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, check=False
+        )
+        return cmd_out.stdout.decode('utf-8').strip()[:7] or '0000000'
+    except OSError:
+        return '0000000'
 
 
 def make_cuda_ext(name, module, sources):

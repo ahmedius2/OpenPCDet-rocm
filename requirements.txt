@@ -17,11 +17,14 @@ pyquaternion
 # NumPy voxelizer instead.
 #
 # PillarNet additionally needs sparse convolution. On ROCm that is provided by
-# `spconv-triton` (a Triton implementation of the same API), so install it
-# separately - it must not be resolved together with `spconv`:
+# `spconv-triton` (a Triton implementation of the same API). Install it with the
+# repo's script, NOT from PyPI - the wheel cannot run fp32 sparse convolution on
+# some AMD cards:
 #
-#     pip install --no-deps spconv-triton
+#     docker/spconv_triton_install_rocm.sh
+#     export SPCONV_DW_SAFE=1
 #
-# `--no-deps` matters: pip would otherwise pull the CUDA `triton` wheel onto a
-# ROCm install and break it. torch already ships pytorch-triton-rocm.
-# See docs/INSTALL_ROCM.md.
+# The script installs with --no-deps; that matters because pip would otherwise
+# pull the CUDA `triton` wheel onto a ROCm install and break it. torch already
+# ships pytorch-triton-rocm.
+# See docs/SPCONV_TRITON_AMD_PATCH.md and docs/INSTALL_ROCM.md.
