@@ -66,8 +66,11 @@ pip install -e . --no-build-isolation --no-deps \
 
 # 3. PillarNet only: sparse convolution. Installs a patched spconv-triton.
 docker/spconv_triton_install_rocm.sh
-export SPCONV_DW_SAFE=1
 ```
+
+No environment variable needs to be set by hand: `pcdet/__init__.py` sets
+`SPCONV_DW_SAFE=1` on import, which is what makes fp32 sparse convolution work.
+(`setdefault`, so an explicit value still wins.)
 
 > **The ops must be built before anything else works.** A fresh clone only
 > contains `*.cu` / `*.cpp` sources; `pcdet/ops/iou3d_nms` etc. import the
@@ -256,10 +259,10 @@ below). The repo ships a script that applies the fix:
 ```shell
 # From the repository root. Needs network access; installs git if missing.
 docker/spconv_triton_install_rocm.sh
-
-# Required for fp32 sparse conv (and harmless otherwise):
-export SPCONV_DW_SAFE=1
 ```
+
+You do **not** need to export `SPCONV_DW_SAFE` yourself: `import pcdet` sets it
+(see `pcdet/__init__.py`), so training, evaluation and inference are covered.
 
 The `rocm.Dockerfile` runs the same script and exports `SPCONV_DW_SAFE=1`, so an
 image built from it needs no extra steps. If you are not using the Dockerfile,
@@ -313,7 +316,7 @@ Every other candidate compiles, and `C=32` never triggers it, which is why the
 crash looked channel-dependent. Run with the safe list instead:
 
 ```shell
-SPCONV_DW_SAFE=1 python3 ... train.py ...
+python3 ... train.py ...
 ```
 
 With that set, **fp32 works at every PillarNet channel width** (32/64/128/256)
@@ -321,9 +324,15 @@ and the model trains in pure fp32 — no autocast, no bf16, no NaN issues. That 
 the recommended way to train PillarNet here; bf16 also works but is an
 unnecessary numerical compromise once fp32 is available.
 
-If you install spconv-triton from PyPI, `SPCONV_DW_SAFE` is not in that wheel —
-build it from a checkout of [the fork](https://github.com/L-Reichardt/spconv-triton)
-with the patch applied. See `docs/SPCONV_TRITON_AMD_PATCH.md`.
+**Do not install spconv-triton from PyPI for training.** The wheel has no
+`SPCONV_DW_SAFE` support, so the variable is silently ignored and the safe
+config list is never used. Worse, the crash is *intermittent*: autocasting only
+downcasts some ops, so on a given cold cache the same fp32 layer at C=64 passed
+on two runs and aborted on a third. The result is a latent, non-deterministic
+SIGABRT rather than a reproducible failure — easy to mistake for something else.
+
+Use `docker/spconv_triton_install_rocm.sh`, which builds the patched source. See
+`docs/SPCONV_TRITON_AMD_PATCH.md`.
 
 * Training with mixed precision (`--use_amp`) and distributed training (`nccl`)
   both work on ROCm. Single-GPU training is the tested path.
