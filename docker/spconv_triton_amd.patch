@@ -1,0 +1,79 @@
+From fb7f65065d73a2cd370c81d21f4220fd096057df Mon Sep 17 00:00:00 2001
+From: ahmedius2 <ahmedius2@gmail.com>
+Date: Sun, 29 Nov 2026 11:50:44 +0300
+Subject: [PATCH] Add SPCONV_DW_SAFE: skip weight-grad configs that break AMD
+ LLVM
+
+On gfx1201 (RX 9070 XT, ROCm 7.16, triton 3.8) three of the
+`_dweight_configs` autotune candidates crash the compiler during
+autotuning, which aborts the whole process with an unhandled LLVM assert:
+
+    LiveIntervalUnion.cpp:68: extract(const LiveInterval &, const LiveRange &):
+    Assertion `SegPos.value() == &VirtReg && "Inconsistent LiveInterval"' failed.
+
+The candidates are:
+    (BLOCK_P=256, BLOCK_K=64,  BLOCK_C=64, warps=8, stages=3)
+    (BLOCK_P=128, BLOCK_K=32,  BLOCK_C=32, warps=4, stages=6)
+    (BLOCK_P=128, BLOCK_K=128, BLOCK_C=64, warps=8, stages=3)
+
+The other candidates compile fine, so this is a codegen bug in specific
+register pressure / pipelining combinations rather than a problem with the
+kernel body. This was verified by forcing each config in isolation through
+`_dweight_configs` and rebuilding the autotuner at import time - note that
+monkeypatching `_dweight_configs` at runtime does NOT work, because
+`configs=_dweight_configs()` is evaluated when the decorator runs at import.
+
+Effect for callers: fp32 sparse convolution at C >= 64 used to be unusable
+(PillarNet has C=64/128/256 layers), forcing bf16. With the safe list every
+layer compiles in fp32.
+
+Also adds `SPCONV_DW_CONFIG="P,K,C,warps,stages"` to pin a single candidate,
+which is what made the isolation possible.
+
+Both knobs are opt-in; default behaviour is unchanged.
+---
+ spconv_triton/pytorch/_impl/gemm.py | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/spconv_triton/pytorch/_impl/gemm.py b/spconv_triton/pytorch/_impl/gemm.py
+index 0a27cd3..fd2a999 100644
+--- a/spconv_triton/pytorch/_impl/gemm.py
++++ b/spconv_triton/pytorch/_impl/gemm.py
+@@ -148,6 +148,34 @@ def _gemm_configs():
+ 
+ 
+ def _dweight_configs():
++    import os as _os
++    if _os.environ.get('SPCONV_DW_SAFE'):
++        import triton as _triton
++        # Configs that compile on AMD (gfx1201). Excludes 256,64,64,8,3 /
++        # 128,32,32,4,6 / 128,128,64,8,3, which assert in LLVM codegen.
++        return [_triton.Config({"BLOCK_P": _p, "BLOCK_K": _k, "BLOCK_C": _c},
++                               num_warps=_w, num_stages=_st)
++                for (_p, _k, _c, _w, _st) in [
++                    (64, 64, 64, 4, 3),
++                    (128, 64, 64, 4, 3),
++                    (64, 32, 64, 4, 4),
++                    (64, 64, 32, 4, 4),
++                    (128, 32, 32, 4, 4),
++                    (64, 32, 32, 2, 5),
++                    (64, 32, 32, 2, 6),
++                    (64, 64, 32, 4, 6),
++                    (64, 128, 128, 8, 3),
++                    (128, 64, 128, 8, 3),
++                    (64, 64, 64, 4, 2),
++                    (128, 16, 16, 2, 4),
++                    (256, 16, 16, 4, 4),
++                ]]
++    _ov = _os.environ.get('SPCONV_DW_CONFIG')
++    if _ov:
++        import triton as _triton
++        _p, _k, _c, _w, _s = [int(v) for v in _ov.split(',')]
++        return [_triton.Config({"BLOCK_P": _p, "BLOCK_K": _k, "BLOCK_C": _c},
++                               num_warps=_w, num_stages=_s)]
+     """Autotune candidates (BLOCK_P, BLOCK_K, BLOCK_C, num_warps, num_stages)
+     for the weight-gradient kernel, same idiom as ``_gemm_configs``.
+     - Wide-channel (128) tiles + a num_stages=2 AMD CDNA / Intel XPU variant.
+-- 
+2.53.0
+

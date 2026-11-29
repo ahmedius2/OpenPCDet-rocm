@@ -267,6 +267,41 @@ The autotune cache key is the op *configuration* (channels, kernel, dtype, 2D vs
 3D), not the point count, so warming it with a small batch covers training at
 any batch size.
 
+#### fp32 crashes the AMD backend on some autotune candidates
+
+In pure fp32, sparse convolution aborts the process at `C >= 64`:
+
+```
+LiveIntervalUnion.cpp:68: extract(const LiveInterval &, const LiveRange &):
+Assertion `SegPos.value() == &VirtReg && "Inconsistent LiveInterval"' failed.
+```
+
+This is not a problem with the kernel; it is three specific weight-gradient
+autotune candidates whose register pressure/pipelining breaks LLVM's register
+allocator on gfx1201:
+
+| `BLOCK_P, BLOCK_K, BLOCK_C, warps, stages` |
+|---|
+| `256, 64, 64, 8, 3` |
+| `128, 32, 32, 4, 6` |
+| `128, 128, 64, 8, 3` |
+
+Every other candidate compiles, and `C=32` never triggers it, which is why the
+crash looked channel-dependent. Run with the safe list instead:
+
+```shell
+SPCONV_DW_SAFE=1 python3 ... train.py ...
+```
+
+With that set, **fp32 works at every PillarNet channel width** (32/64/128/256)
+and the model trains in pure fp32 — no autocast, no bf16, no NaN issues. That is
+the recommended way to train PillarNet here; bf16 also works but is an
+unnecessary numerical compromise once fp32 is available.
+
+If you install spconv-triton from PyPI, `SPCONV_DW_SAFE` is not in that wheel —
+build it from a checkout of [the fork](https://github.com/L-Reichardt/spconv-triton)
+with the patch applied. See `docs/SPCONV_TRITON_AMD_PATCH.md`.
+
 * Training with mixed precision (`--use_amp`) and distributed training (`nccl`)
   both work on ROCm. Single-GPU training is the tested path.
 * `tools/demo.py` still needs a visualisation backend (`open3d` or `mayavi`).
