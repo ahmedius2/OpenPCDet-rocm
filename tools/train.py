@@ -213,20 +213,45 @@ def main():
     # started, to avoid forking CUDA-tainted workers mid-run).
     eval_callback = None
     if args.eval_every > 0:
-        def _shutdown_loader_workers(loader):
-            """Terminate a DataLoader's worker processes now (not on GC)."""
-            it = getattr(loader, '_iterator', None)
-            if it is None:
-                return
-            try:
-                it._shutdown_workers()
-            except Exception:
-                pass
-            finally:
+        # Tracks the iterator handed to the current evaluation. `loader._iterator`
+        # is NOT usable for this: on this PyTorch build it stays None even after
+        # `iter(loader)`, so the previous version of this helper found nothing,
+        # silently did nothing, and the eval workers lived until the GC happened
+        # to collect the iterator. Measured: a --workers 4 run had 8 live workers
+        # (~2 GB each), pushing the host into swap and roughly halving throughput.
+        eval_iter_state = {'it': None}
+
+        def _shutdown_loader_workers():
+            """Terminate the current eval iterator's workers now (not on GC)."""
+            it, eval_iter_state['it'] = eval_iter_state['it'], None
+            if it is not None:
                 try:
-                    loader._iterator = None
+                    it._shutdown_workers()
+                    return
                 except Exception:
                     pass
+            # Fallback: kill any DataLoader worker still parented to us.
+            try:
+                parent = os.getpid()
+                for pid in os.listdir('/proc'):
+                    if not pid.isdigit():
+                        continue
+                    try:
+                        with open('/proc/%s/stat' % pid) as f:
+                            stat = f.read()
+                        rparen = stat.rindex(')')
+                        comm = stat[stat.index('(') + 1:rparen]
+                        if int(stat[rparen + 2:].split()[1]) != parent:
+                            continue
+                    except (OSError, ValueError):
+                        continue
+                    # DataLoader workers set their process *name* to
+                    # "pt_data_worker"; the cmdline is still `python3 ...`, so
+                    # matching on cmdline silently matches nothing.
+                    if comm.lstrip('[') == 'pt_data_worker':
+                        os.kill(int(pid), 9)
+            except OSError:
+                pass
 
         def eval_callback(model, trained_epoch):
             """Evaluate `model` in-place on the val split and log the metrics."""
@@ -234,17 +259,21 @@ def main():
             was_training = unwrapped.training
             unwrapped.eval()
             try:
+                # Build the iterator here so we hold the only reference and can
+                # shut its workers down deterministically in `finally`.
+                it = iter(eval_loader)
+                eval_iter_state['it'] = it
                 eval_utils.eval_one_epoch(
-                    cfg, args, unwrapped, eval_loader, trained_epoch, logger,
+                    cfg, args, unwrapped, it, trained_epoch, logger,
                     dist_test=False, result_dir=eval_output_dir
                 )
             finally:
-                # Release the eval workers' memory before training resumes.
-                _shutdown_loader_workers(eval_loader)
+                _shutdown_loader_workers()
                 import gc
                 gc.collect()
                 if was_training:
                     unwrapped.train()
+
 
     train_model(
         model,
