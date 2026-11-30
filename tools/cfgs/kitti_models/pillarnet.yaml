@@ -6,6 +6,9 @@ DATA_CONFIG:
     DATA_PROCESSOR:
         - NAME: mask_points_and_boxes_outside_range
           REMOVE_OUTSIDE_BOXES: True
+          # The dynamic pillar VFE drops out-of-grid points itself, so this
+          # whole-dataset masking pass is redundant for PillarNet.
+          SKIP_MASKING_POINTS: True
 
         - NAME: shuffle_points
           SHUFFLE_ENABLED: {
@@ -61,7 +64,12 @@ MODEL:
             }
 
         TARGET_ASSIGNER_CONFIG:
-            FEATURE_MAP_STRIDE: 2   # stride-2 BEV feature after BaseBEVBackboneV1
+            # Measured, not assumed: grid W=352 -> spatial_features_2d W=44, so
+            # the BEV feature is stride 8. BaseBEVBackboneV1 concatenates the
+            # deblocked x_conv4 (stride 8, upsampled x1) with the deblocked
+            # x_conv5 (stride 16, upsampled x2), so the output stays at stride 8.
+            # MURAL's nuScenes PillarNet config uses 8 for the same reason.
+            FEATURE_MAP_STRIDE: 8
             NUM_MAX_OBJS: 500
             GAUSSIAN_OVERLAP: 0.1
             MIN_RADIUS: 2

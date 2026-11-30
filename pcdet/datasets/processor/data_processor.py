@@ -47,7 +47,13 @@ class DataProcessor(object):
         if data_dict is None:
             return partial(self.mask_points_and_boxes_outside_range, config=config)
 
-        if data_dict.get('points', None) is not None:
+        # SKIP_MASKING_POINTS: dynamic pillar VFEs (PillarNet) already drop
+        # points outside their grid in forward(), so this pass is redundant work
+        # on every sample. Matches the option used by MURAL's PillarNet configs.
+        # Note the VFE grid check covers x/y only; z stays unbounded either way,
+        # so skipping this does not change which points reach the network in any
+        # meaningful way for a range like KITTI's.
+        if data_dict.get('points', None) is not None and not config.get('SKIP_MASKING_POINTS', False):
             mask = common_utils.mask_points_by_range(data_dict['points'], self.point_cloud_range)
             data_dict['points'] = data_dict['points'][mask]
 
