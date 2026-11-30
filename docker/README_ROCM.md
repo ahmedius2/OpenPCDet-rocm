@@ -32,6 +32,30 @@ docker run -d --name openpcdet-rocm \
 docker exec openpcdet-rocm bash /opt/openpcdet/bootstrap.sh
 ```
 
+> ### bootstrap.sh is mandatory after EVERY container creation
+>
+> This step is **not** optional and **not** one-time-per-machine. `pip install
+> -e .` and the spconv-triton install write into the container's
+> `site-packages`, not into the bind-mounted shared folder, so they are lost
+> whenever the container is removed or recreated (`docker rm`, a change to
+> `docker run`, a reboot with `--rm`, ...).
+>
+> The symptom is an import error at startup:
+>
+> ```
+> ModuleNotFoundError: No module named 'spconv_triton'
+> ```
+>
+> The shared folder keeps the source, the AMD patch, the compiled `.so` ops and
+> the Triton cache, so re-running bootstrap is quick — it skips every step that
+> is already satisfied. Just run it again:
+>
+> ```shell
+> docker exec openpcdet-rocm bash /opt/openpcdet/bootstrap.sh
+> ```
+>
+> Rule of thumb: **new container ⇒ run bootstrap.sh before training.**
+
 `PYTORCH_ROCM_ARCH` pins the GPU target (find yours with `rocminfo`; an RX 9070
 XT is `gfx1201`). Leaving it unset compiles for all visible cards — portable but
 slower.
