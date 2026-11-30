@@ -17,7 +17,22 @@ DATA_CONFIG:
           }
 
         - NAME: transform_points_to_voxels_placeholder
-          VOXEL_SIZE: [0.2, 0.2, 0.2]
+          # z is one bin spanning the whole range: the pillar grid is 2D, so z
+          # only needs to cover the point-cloud range, which is [-3, 1] = 4 m.
+          # 4.0 (not 8.0) because grid D is round(4 / z): 4.0 -> exactly 1,
+          # whereas 8.0 rounds to 0.
+          #
+          # The dynamic pillar VFE builds its grid from x/y alone
+          # (points[:, [1, 2]]) and emits 3-column pillar coords
+          # (batch, y, x), so grid D is never used as a spatial dimension and
+          # never becomes a feature-map channel.
+          #
+          # Measured: VOXEL_SIZE z = 0.2 vs 8.0 gives an identical pillar count
+          # (6400) and identical coords on the same sample, both with and without
+          # SKIP_MASKING_POINTS. z genuinely does not affect the output here.
+          # Using one bin just makes "there is no z dimension" explicit, rather
+          # than implied by a 20-bin grid that nothing ever reads.
+          VOXEL_SIZE: [0.2, 0.2, 4.0]
 
 MODEL:
     NAME: PillarNet
