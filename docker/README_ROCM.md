@@ -8,129 +8,94 @@ NVIDIA images and are kept for reference only — they cannot run on AMD hardwar
 
 ---
 
-## Quick start: use the prebuilt snapshot image
+## Quick start
 
-A committed image already contains this repo, its hipified/compiled ops and all
-Python dependencies. It is self-contained (no mounts required):
-
-```shell
-docker run --rm -it \
-    --device=/dev/kfd --device=/dev/dri \
-    --group-add video --ipc=host --shm-size=16g \
-    openpcdet-rocm:snapshot
-```
-
-Inside the image:
-
-| Path | Contents |
-|---|---|
-| `/opt/pcdet-snapshot` | self-contained copy of this repo, including compiled ops (`WORKDIR`) |
-| `/opt/pcdet-snapshot/SNAPSHOT_INFO.txt` | provenance: base image, GPU target, installed packages |
-
-To use your live working tree and dataset instead (recommended for training):
+The container mounts a **shared folder** that holds all source checkouts, plus a
+separate mount for datasets. The image itself contains no source code.
 
 ```shell
-docker run --rm -it \
-    --device=/dev/kfd --device=/dev/dri \
-    --group-add video --group-add $(getent group render | cut -d: -f3) \
-    --ipc=host --shm-size=16g --user $(id -u):$(id -g) \
-    -v /path/to/OpenPCDet:/workspace/OpenPCDet \
-    -v /path/to/kitti:/mnt/data \
-    -w /workspace/OpenPCDet \
-    openpcdet-rocm:snapshot
-```
-
-> **The image runs as an unprivileged user, not root.** Pass
-> `--user $(id -u):$(id -g)` when bind-mounting so files written in the container
-> are owned by you. Without it, outputs created as root become unwritable from
-> the host and `rm -rf` on them needs sudo.
-
-> **Note on bind mounts:** the committed image was built from a container that
-> bind-mounted the repo at `/workspace/OpenPCDet`. Files under a bind mount are
-> *not* part of the image layer, which is why the code + `.so` files were copied
-> to `/opt/pcdet-snapshot` before committing. Always pass the GPU devices, or
-> `torch.cuda` will not initialise.
-
-## Build from scratch
-
-The build is split in two: `docker build` installs everything that needs no GPU,
-and a one-shot script does the GPU-dependent setup.
-
-```shell
-# 1. image: toolchain, Python deps, compiled ops, `pip install -e .`
+# 1. build the image (no GPU and no repository needed)
 docker build -f docker/rocm.Dockerfile -t openpcdet-rocm \
     --build-arg PYTORCH_ROCM_ARCH=gfx1201 .
 
-# 2. GPU setup, once, in a container that can see the card
-docker run --rm -it \
+# 2. start a container over the shared folder
+docker run -d --name openpcdet-rocm \
     --device=/dev/kfd --device=/dev/dri \
     --group-add video --group-add $(getent group render | cut -d: -f3) \
-    --user $(id -u):$(id -g) \
-    -v $PWD:/workspace/OpenPCDet -w /workspace/OpenPCDet \
-    openpcdet-rocm bash docker/setup_gpu.sh
+    --ipc=host --shm-size=16g --user $(id -u):$(id -g) \
+    -v /home/ahmet/work/mural_rev:/workspace \
+    -v /mnt/data:/mnt/data \
+    -w /workspace/OpenPCDet-rocm \
+    openpcdet-rocm sleep infinity
+
+# 3. set up the shared folder (clones, patches, compiles, installs, verifies)
+docker exec openpcdet-rocm bash /opt/openpcdet/bootstrap.sh
 ```
 
-> **Both group-adds are needed when running as `--user`.** On the host
+`PYTORCH_ROCM_ARCH` pins the GPU target (find yours with `rocminfo`; an RX 9070
+XT is `gfx1201`). Leaving it unset compiles for all visible cards — portable but
+slower.
+
+### What the shared folder looks like
+
+```
+/home/ahmet/work/mural_rev/        bind-mounted at /workspace
+├── OpenPCDet-rocm/                this project
+│   ├── .triton-cache/             Triton autotune cache (gitignored)
+│   └── pcdet/ops/**/*.so          compiled kernels (gitignored)
+└── spconv-triton/                 sparse convolution, patched for AMD
+```
+
+Everything lives on the host, so it survives container rebuilds and is shared
+between containers. Nothing is written as root: the container runs as uid 1000
+throughout, so the files stay owned by you.
+
+### The bootstrap script
+
+`/opt/openpcdet/bootstrap.sh` is baked into the image — deliberately, because it
+is needed when the shared folder is *empty* and there is no repository to read a
+script from. It:
+
+1. verifies the shared folder is mounted and writable;
+2. clones `OpenPCDet-rocm` and `spconv-triton` into it **if missing** (existing
+   checkouts are left alone);
+3. applies `docker/spconv_triton_amd.patch` to the spconv-triton checkout, once;
+4. runs `docker/setup_gpu.sh` from the checkout, which compiles the ops, installs
+   `pcdet` in editable mode, verifies the kernels on the GPU, installs the
+   patched spconv-triton and warms the Triton cache.
+
+It is idempotent: re-running after a `git pull` skips everything already done.
+
+Override the layout if yours differs:
+
+```shell
+docker exec -e SHARED_ROOT=/workspace \
+    -e OPENPCDET_DIR=/workspace/OpenPCDet-rocm \
+    -e SPCONV_TRITON_DIR=/workspace/spconv-triton \
+    openpcdet-rocm bash /opt/openpcdet/bootstrap.sh
+```
+
+### Non-root, passwordless sudo
+
+The container runs as the base image's `ubuntu` account (uid/gid 1000), never
+root. It has passwordless `sudo`, so package installs work when needed:
+
+```shell
+docker exec -it openpcdet-rocm bash
+ubuntu@container:/workspace/OpenPCDet-rocm$ sudo apt-get install -y something
+```
+
+> **Both group-adds are required when running as `--user`.** On the host
 > `/dev/kfd` is owned by `root:render` and `/dev/dri/card0` by `root:video`.
 > `--group-add video` alone gets you a device node you cannot open, and
 > `torch.cuda.is_available()` silently returns `False`. The image has no `render`
 > group, so its gid must be passed numerically as above.
 
-The split exists because `docker build` has no access to the GPU. Anything that
-must actually run on the card — the numeric kernel checks and the Triton autotune
-warm-up — is therefore in `docker/setup_gpu.sh`, not in the Dockerfile. That also
-means the image builds on a machine without an AMD GPU, and the slow checks run
-once rather than on every rebuild.
+### Why setup is a separate step
 
-`docker/setup_gpu.sh` is idempotent and does four things:
-
-1. checks `torch.cuda` sees the device (and tells you the right `docker run`
-   flags if not);
-2. runs `tools/rocm_smoke_test.py` against the compiled kernels;
-3. installs the patched spconv-triton that PillarNet needs (skipped if present);
-4. warms the Triton autotune cache, so the first training run starts immediately
-   instead of spending minutes per op shape.
-
-### The container runs as a non-root user
-
-The image reuses the base image's `ubuntu` account (uid/gid 1000) and gives it
-passwordless `sudo`. Always pass `--user $(id -u):$(id -g)` with a bind mount, or
-files created in the container will be owned by root and need `sudo` to delete
-from the host.
-
-`PYTORCH_ROCM_ARCH` pins the GPU target (find yours with `rocminfo` / `rocm-smi`;
-an RX 9070 XT is `gfx1201`). Leaving it unset builds for all visible cards —
-portable but slower to compile.
-
-The build runs `setup.py build_ext --inplace`, which hipifies each
-`CUDAExtension` source (`x.cu` → `x.hip`, `x.cpp` → `x_hip.cpp`) and compiles it
-with `hipcc`, then runs `tools/rocm_smoke_test.py` as a self-check.
-
-### If you build inside an already-running container
-
-A fresh clone contains only CUDA sources — `pcdet.ops.*` cannot import until the
-`.so` files exist, so build them **before** importing anything:
-
-```shell
-cd /workspace/OpenPCDet
-PYTORCH_ROCM_ARCH=gfx1201 python3 setup.py build_ext --inplace
-pip install -e . --no-build-isolation --no-deps \
-    --config-settings editable_mode=compat
-```
-
-Note `python3`, not `python` — the base image has no `python` on `PATH`.
-
-**Both** pip flags are required:
-
-* `--no-build-isolation` — the isolated build env has no `torch`.
-* `--config-settings editable_mode=compat` — with setuptools >= 64, editable
-  installs go through an overlay build environment that shadows
-  `/usr/local/lib/python3.12/dist-packages`. `torch` then disappears and the
-  build fails with `ModuleNotFoundError: No module named 'torch'` *even with*
-  `--no-build-isolation`. The compat mode uses the legacy develop path.
-
-Re-run `build_ext` after changing anything under `pcdet/ops/`. The artefacts
-(`build/`, `*.so`, generated `*.hip`) are gitignored.
+`docker build` has no GPU, so the image cannot compile-check or warm anything on
+the card. Splitting also means the slow work (ops build, autotune warm-up) runs
+once per checkout rather than once per image build.
 
 ## What the image contains
 
@@ -162,10 +127,14 @@ Deliberately **not** installed, because they have no ROCm support:
   kernel in `pcdet/utils/rotate_iou_cpu.py` (17× faster than the pure-Python
   fallback it replaced).
 
-Not in the image (mount them): the KITTI dataset and `output/` (checkpoints,
-logs, tensorboard files).
+Not in the image: **all source**. The repository and `spconv-triton` live in the
+shared folder and are bind-mounted at `/workspace`; `output/` (checkpoints, logs,
+tensorboard files) and `.triton-cache/` are written there too. Datasets are
+mounted separately (`-v /mnt/data:/mnt/data`).
 
 ## Verify the installation
+
+After `bootstrap.sh` (which already runs the first check):
 
 ```shell
 # GPU ops vs. independent references
@@ -270,30 +239,26 @@ directory, so after an interruption just re-run the same command.
   overlap matrix, run 3× (bbox/BEV/3D) over 3769 frames. The numba CPU kernel
   handles this in ~11 s; the previous pure-Python fallback took ~221 s.
 
-## Saving your work as an image
+## Committing a container
 
-Because the repo is bind-mounted, a bare `docker commit` will **not** capture the
-compiled ops. Copy them into the image first:
+The repository is bind-mounted, so nothing about the code is in the container and
+a bare `docker commit` would capture only the environment. That is usually what
+you want: the image stays small and the code stays in git.
+
+To snapshot the *environment* with its compiled ops and warm Triton cache baked
+in (useful for moving to another machine), copy them in first:
 
 ```shell
 docker exec openpcdet-rocm bash -lc '
-  rm -rf /opt/pcdet-snapshot && mkdir -p /opt/pcdet-snapshot &&
-  cd /workspace/OpenPCDet &&
-  tar -cf - --exclude=./output --exclude=./data --exclude=./build \
-      --exclude=./.git --exclude="*/__pycache__" . |
-  tar -xf - -C /opt/pcdet-snapshot'
+  rm -rf /opt/snapshot && mkdir -p /opt/snapshot &&
+  cp -a /workspace/OpenPCDet/pcdet/ops /opt/snapshot/ &&
+  cp -a /workspace/OpenPCDet/.triton-cache /opt/snapshot/ 2>/dev/null || true'
 
 docker commit \
-    --message "OpenPCDet on ROCm: ops built for gfx1201" \
-    --change 'WORKDIR /opt/pcdet-snapshot' \
-    openpcdet-rocm openpcdet-rocm:snapshot
+    --message "OpenPCDet ROCm environment: ops built, Triton cache warm" \
+    openpcdet-rocm openpcdet-rocm:runnable
 ```
 
-The resulting image is ~40 GB on disk / ~12.5 GB compressed (the base ROCm image
-dominates). Verify it standalone:
+Note that the compiled ops in such an image were built for the mounted tree's
+absolute path, so they are only reusable at the same `WORKDIR`.
 
-```shell
-docker run --rm --device=/dev/kfd --device=/dev/dri --group-add video \
-    -w /opt/pcdet-snapshot openpcdet-rocm:snapshot \
-    python tools/rocm_smoke_test.py
-```
