@@ -11,9 +11,9 @@ safe: the newest file in `<run>/ckpt/` is the resume point (see
 `resume_training.py`).
 
 Works both on the host and through Docker:
-    python tools/stop_training.py                 # inside the ROCm container
-    python tools/stop_training.py --container NAME  # drive a docker container
-    python tools/stop_training.py --container ''    # force local, no docker
+    python tools/scripts/stop_training.py                 # inside the ROCm container
+    python tools/scripts/stop_training.py --container NAME  # drive a docker container
+    python tools/scripts/stop_training.py --container ''    # force local, no docker
 
 Other options:
     --dry-run            show what would be stopped, change nothing
@@ -131,8 +131,13 @@ def main():
     else:
         container = detect_container()
 
-    repo = CONTAINER_REPO if container else os.path.dirname(
-        os.path.dirname(os.path.abspath(__file__)))
+    # This file lives in tools/scripts/, so the repo root is two levels up
+    # from its directory. Derive both levels explicitly rather than chaining a
+    # fixed number of dirname() calls, which silently pointed at tools/ after
+    # the script was moved.
+    _here = os.path.dirname(os.path.abspath(__file__))       # tools/scripts
+    _tools = os.path.dirname(_here)                          # tools
+    repo = CONTAINER_REPO if container else os.path.dirname(_tools)
 
     where = 'container %r' % container if container else 'this machine'
     procs = find_train_processes(container)
@@ -190,9 +195,9 @@ def main():
 
     print('stopped. all training processes are gone.')
     if ckpt_out:
-        print('resume with: python tools/resume_training.py --extra_tag %s' % tag)
+        print('resume with: python tools/scripts/resume_training.py --extra_tag %s' % tag)
     else:
-        print('resume with: python tools/resume_training.py')
+        print('resume with: python tools/scripts/resume_training.py')
     return 0
 
 

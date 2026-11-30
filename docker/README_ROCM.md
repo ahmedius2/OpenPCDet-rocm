@@ -138,19 +138,19 @@ After `bootstrap.sh` (which already runs the first check):
 
 ```shell
 # GPU ops vs. independent references
-python tools/rocm_smoke_test.py
+python tools/diagnostics/rocm_smoke_test.py
 
 # NumPy voxelizer vs. a reference implementation
-python tools/rocm_test_voxelizer.py
+python tools/diagnostics/rocm_test_voxelizer.py
 
 # NumPy vs. GPU voxelizer equivalence + microbenchmark
-python tools/rocm_test_voxelizer_gpu.py
+python tools/diagnostics/rocm_test_voxelizer_gpu.py
 
 # Rotated-IoU kernel (self-IoU, overlap cases, timing)
-python tools/rocm_test_rotate_iou.py
+python tools/diagnostics/rocm_test_rotate_iou.py
 
 # KITTI label/calib handling + evaluator on real label files
-python tools/rocm_test_kitti_labels.py --root /path/to/kitti
+python tools/diagnostics/rocm_test_kitti_labels.py --root /path/to/kitti
 ```
 
 All print a table of checks and exit non-zero on a mismatch.
@@ -161,7 +161,7 @@ All print a table of checks and exit non-zero on a mismatch.
 cd tools
 
 # data preparation once (writes kitti_infos_*.pkl and gt_database)
-python rocm_prepare_kitti.py --data-path /path/to/kitti --workers 8
+python tools/setup/rocm_prepare_kitti.py --data-path /path/to/kitti --workers 8
 
 # PointPillar is the KITTI-tailored config
 python train.py --cfg_file cfgs/kitti_models/pointpillar.yaml \

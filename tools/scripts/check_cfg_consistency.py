@@ -15,7 +15,7 @@ The dynamic check is the important one: deriving the stride by reading the confi
 is what produced a wrong value (2 instead of 8) in this repo once already.
 
 Usage:
-    python tools/check_cfg_consistency.py [--cfg FILE] [--all] [--device cpu|cuda:0]
+    python tools/scripts/check_cfg_consistency.py [--cfg FILE] [--all] [--device cpu|cuda:0]
 
 With no arguments it checks cfgs/kitti_models/pillarnet.yaml and
 cfgs/kitti_models/pointpillar.yaml. `--all` walks every kitti_models config that
@@ -285,7 +285,12 @@ def main():
                         help='skip building models (no torch needed beyond import)')
     args = parser.parse_args()
 
-    here = os.path.dirname(os.path.abspath(__file__))
+    # cfgs/ lives in tools/, which is one level up from tools/scripts/.
+    # _BASE_CONFIG_ entries are relative to tools/ (e.g.
+    # 'cfgs/dataset_configs/kitti_dataset.yaml'), so resolve configs from there
+    # regardless of the caller's cwd.
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    os.chdir(here)
     if args.all:
         targets = sorted(glob.glob(os.path.join(here, 'cfgs/kitti_models/*.yaml')))
     elif args.cfg:

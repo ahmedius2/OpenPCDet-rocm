@@ -1,7 +1,7 @@
 """Check that the GPU voxelizer matches the NumPy one, and time both.
 
 Run inside the ROCm container:
-    python tools/rocm_test_voxelizer_gpu.py
+    python tools/diagnostics/rocm_test_voxelizer_gpu.py
 """
 import time
 

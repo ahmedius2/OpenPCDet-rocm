@@ -6,7 +6,7 @@ what actually decides whether the GPU voxelizer is worth enabling.
 
 Needs a prepared KITTI dataset (see ``rocm_prepare_kitti.py``).
 
-    python tools/rocm_bench_voxelizer_e2e.py --data-path ../data/kitti
+    python tools/scripts/rocm_bench_voxelizer_e2e.py --data-path ../data/kitti
 
 Useful flags:
     --cfg_file   config to borrow the data pipeline from

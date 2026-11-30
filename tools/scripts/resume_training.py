@@ -11,9 +11,9 @@ the current yaml on disk, which may have been edited since), and relaunches with
 the same `--batch_size`, `--epochs`, `--workers` and `--extra_tag`.
 
 Works both on the host and through Docker:
-    python tools/resume_training.py                    # inside the container
-    python tools/resume_training.py --container NAME   # drive a docker container
-    python tools/resume_training.py --container ''     # force local, no docker
+    python tools/scripts/resume_training.py                    # inside the container
+    python tools/scripts/resume_training.py --container NAME   # drive a docker container
+    python tools/scripts/resume_training.py --container ''     # force local, no docker
 
 Options:
     --extra_tag TAG    resume a specific run (default: newest)
@@ -159,13 +159,18 @@ def main():
     else:
         container = detect_container()
 
-    repo = CONTAINER_REPO if container else os.path.dirname(
-        os.path.dirname(os.path.abspath(__file__)))
+    # This file lives in tools/scripts/, so the repo root is two levels up
+    # from its directory. Derive both levels explicitly rather than chaining a
+    # fixed number of dirname() calls, which silently pointed at tools/ after
+    # the script was moved.
+    _here = os.path.dirname(os.path.abspath(__file__))       # tools/scripts
+    _tools = os.path.dirname(_here)                          # tools
+    repo = CONTAINER_REPO if container else os.path.dirname(_tools)
     tools_dir = os.path.join(repo, 'tools')
 
     if run_is_active(container):
         print('a training run is already active; stop it first with:')
-        print('  python tools/stop_training.py')
+        print('  python tools/scripts/stop_training.py')
         return 1
 
     runs = find_runs(container, repo)

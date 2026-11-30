@@ -43,11 +43,11 @@ run from `output/` rather than hardcoding anything, so they work for any model,
 dataset and `--extra_tag`.
 
 ```shell
-python tools/stop_training.py      # stop the newest run
-python tools/resume_training.py    # resume it from its latest checkpoint
+python tools/scripts/stop_training.py      # stop the newest run
+python tools/scripts/resume_training.py    # resume it from its latest checkpoint
 ```
 
-### `tools/stop_training.py`
+### `tools/scripts/stop_training.py`
 
 Stops the newest `train.py` invocation **and its DataLoader workers**, which a
 plain `pkill -f train.py` leaves behind — orphaned workers keep holding GPU memory
@@ -55,7 +55,7 @@ and dataset pages, which is what caused an out-of-memory failure during this
 project. It sends `SIGTERM`, waits, then escalates to `SIGKILL` if needed.
 
 ```
-$ python tools/stop_training.py
+$ python tools/scripts/stop_training.py
 found training in container 'openpcdet-rocm':
   main pid : 9658
   cfg      : cfgs/kitti_models/pointpillar.yaml
@@ -65,7 +65,7 @@ found training in container 'openpcdet-rocm':
 
 stopping (SIGTERM, then SIGKILL after 20s)...
 stopped. all training processes are gone.
-resume with: python tools/resume_training.py --extra_tag rocm_run
+resume with: python tools/scripts/resume_training.py --extra_tag rocm_run
 ```
 
 Options: `--dry-run` (show what would be stopped), `--timeout SECONDS` (grace
@@ -74,7 +74,7 @@ force local).
 
 It is safe to stop at any time: a checkpoint is written at the end of every epoch.
 
-### `tools/resume_training.py`
+### `tools/scripts/resume_training.py`
 
 Relaunches the newest run from its latest checkpoint. It reads that run's **saved**
 config in `output/.../<tag>/`, not the current yaml on disk (which may have been
@@ -83,7 +83,7 @@ re-applies the thread-limit environment variables, then verifies the run actuall
 started and waits for the first progress line.
 
 ```
-$ python tools/resume_training.py
+$ python tools/scripts/resume_training.py
 resuming run:
   run dir   : output/kitti_models/pointpillar/rocm_run
   checkpoint: checkpoint_epoch_37.pth (epoch 37)

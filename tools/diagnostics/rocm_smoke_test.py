@@ -6,7 +6,7 @@ implementation. This catches a broken hipify translation or an unsupported
 device intrinsic immediately instead of silently producing wrong detections.
 
 Usage:
-    python tools/rocm_smoke_test.py [--device cuda:0]
+    python tools/diagnostics/rocm_smoke_test.py [--device cuda:0]
 """
 import argparse
 

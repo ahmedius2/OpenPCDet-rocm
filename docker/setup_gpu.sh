@@ -69,7 +69,7 @@ print('    backend:', ('HIP %s' % torch.version.hip) if torch.version.hip else (
 PY
 
 echo "==> verifying the compiled ops on the GPU"
-python3 tools/rocm_smoke_test.py
+python3 tools/diagnostics/rocm_smoke_test.py
 
 echo "==> installing patched spconv-triton (sparse convolution for PillarNet)"
 # Installed from the shared-folder checkout that bootstrap.sh creates and

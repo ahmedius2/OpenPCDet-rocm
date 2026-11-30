@@ -83,7 +83,7 @@ No environment variable needs to be set by hand: `pcdet/__init__.py` sets
 Verify the build worked:
 
 ```shell
-python tools/rocm_smoke_test.py
+python tools/diagnostics/rocm_smoke_test.py
 ```
 
 ## Voxelization: NumPy or GPU
@@ -149,21 +149,21 @@ already on the GPU, or if the loader is switched to the `spawn` start method.
 Verify the two implementations agree on your machine:
 
 ```shell
-python tools/rocm_test_voxelizer_gpu.py     # equivalence + microbenchmark
-python tools/rocm_bench_voxelizer_e2e.py    # end-to-end throughput
+python tools/diagnostics/rocm_test_voxelizer_gpu.py     # equivalence + microbenchmark
+python tools/scripts/rocm_bench_voxelizer_e2e.py    # end-to-end throughput
 ```
 
 ## Verifying the installation
 
 ```shell
 # GPU kernels vs. independent references (iou3d, roiaware, pointnet2, scatter)
-python tools/rocm_smoke_test.py
+python tools/diagnostics/rocm_smoke_test.py
 
 # The NumPy voxelizer vs. a straightforward reference implementation
-python tools/rocm_test_voxelizer.py
+python tools/diagnostics/rocm_test_voxelizer.py
 
 # KITTI label/calib handling + the evaluator, using real label files
-python tools/rocm_test_kitti_labels.py --root /path/to/kitti
+python tools/diagnostics/rocm_test_kitti_labels.py --root /path/to/kitti
 ```
 
 All three print a table of checks and exit non-zero on a mismatch.
@@ -179,7 +179,7 @@ All three print a table of checks and exit non-zero on a mismatch.
 
 # 2. Build the info pickles + gt_database (takes a few minutes for 7481 frames)
 cd tools
-python rocm_prepare_kitti.py --data-path /mnt/data/kitti --workers 8
+python tools/setup/rocm_prepare_kitti.py --data-path /mnt/data/kitti --workers 8
 
 # 3. Train / test. Point the config's DATA_CONFIG.DATA_PATH at your dataset;
 #    the shipped kitti configs expect `../data/kitti` relative to tools/.
@@ -191,7 +191,7 @@ Validate the extracted dataset before training (file sizes, point ranges,
 intensity, label/calib parsing):
 
 ```shell
-python rocm_check_kitti_data.py --root /mnt/data/kitti
+python tools/diagnostics/rocm_check_kitti_data.py --root /mnt/data/kitti
 ```
 
 ## Running
@@ -206,10 +206,10 @@ python test.py    --cfg_file cfgs/kitti_models/pointpillar.yaml --batch_size 4 \
 ```
 
 For long runs, cap the per-process thread pools in the environment (see
-`run_with_threads.py`) and use `stop_training.py` / `resume_training.py` to
+`tools/setup/run_with_threads.py`) and use `tools/scripts/stop_training.py` / `tools/scripts/resume_training.py` to
 manage a background run — both are described in the main [README](../README.md).
 
-`tools/rocm_infer_test.py` runs the `tools/demo.py` inference path headless
+`tools/diagnostics/rocm_infer_test.py` runs the `tools/demo.py` inference path headless
 (without open3d/mayavi).
 
 ---
@@ -337,7 +337,7 @@ Use `docker/spconv_triton_install_rocm.sh`, which builds the patched source. See
 * Training with mixed precision (`--use_amp`) and distributed training (`nccl`)
   both work on ROCm. Single-GPU training is the tested path.
 * `tools/demo.py` still needs a visualisation backend (`open3d` or `mayavi`).
-  `tools/rocm_infer_test.py` runs the same inference headless if you just want
+  `tools/diagnostics/rocm_infer_test.py` runs the same inference headless if you just want
   predictions.
 * Optional datasets (`nuscenes`, `waymo`, `lyft`, `argo2`) are imported lazily, so
   a missing dataset SDK no longer prevents the other datasets from working.

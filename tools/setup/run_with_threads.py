@@ -21,8 +21,8 @@ in `pcdet/utils/common_utils.py` plus these variables.
 
 Usage
 -----
-    python tools/run_with_threads.py tools/train.py --cfg_file ... --workers 4
-    python tools/run_with_threads.py tools/test.py  --cfg_file ... --ckpt ...
+    python tools/setup/run_with_threads.py tools/train.py --cfg_file ... --workers 4
+    python tools/setup/run_with_threads.py tools/test.py  --cfg_file ... --ckpt ...
 
 `--omp-threads N` (default 2) sets the per-process pool size.
 """
