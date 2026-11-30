@@ -2,7 +2,10 @@ CLASS_NAMES: ['Car', 'Pedestrian', 'Cyclist']
 
 DATA_CONFIG: 
     _BASE_CONFIG_: cfgs/dataset_configs/kitti_dataset.yaml
-    POINT_CLOUD_RANGE: [0, -39.68, -3, 69.12, 39.68, 1]
+    # No POINT_CLOUD_RANGE override: the inherited default [0, -40, -3, 70.4, 40, 1]
+    # divides exactly by the 0.2 m voxel below (352 x 400). Upstream's
+    # [0, -39.68, -3, 69.12, 39.68, 1] was tuned to be divisible by 0.16 and would
+    # give 345.6 x 396.8 cells at 0.2 m, i.e. a ragged grid.
     DATA_PROCESSOR:
         - NAME: mask_points_and_boxes_outside_range
           REMOVE_OUTSIDE_BOXES: True
@@ -14,7 +17,11 @@ DATA_CONFIG:
           }
 
         - NAME: transform_points_to_voxels
-          VOXEL_SIZE: [0.16, 0.16, 4]
+          # 0.2 m matches the PillarNet config so the two models see the same
+          # BEV resolution. Grid is (352, 400): the z range of 4 m at 4.0 gives
+          # one bin, as before. Anchor feature_map_stride stays 2 because it is
+          # relative to the pillar grid (3x3 convs, stride [2,2,2]), not absolute.
+          VOXEL_SIZE: [0.2, 0.2, 4.0]
           MAX_POINTS_PER_VOXEL: 32
           MAX_NUMBER_OF_VOXELS: {
             'train': 16000,
